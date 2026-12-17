@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import partial
 from html import escape
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 import itertools
 import json
 import math
@@ -18,7 +19,7 @@ import socket
 import subprocess
 import tempfile
 import threading
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
@@ -423,8 +424,8 @@ def conclude(root, stage_id, summary, run_ids):
                  reviewed_results={key: r["result_revision"] for key, r in runs.items()})
     write_json(stage_path, stage)
     build(root)
-def page(snapshot, stage_id=None):
-    prefix = "../../" if stage_id else "./"
+def page(snapshot, stage_id=None, *, prefix=None, live=True, workspace=False):
+    prefix = escape(prefix or ("../../" if stage_id else "./"))
     title = snapshot["project"]["title"]
     payload = json.dumps(snapshot, ensure_ascii=False).replace("<", "\\u003c")
     return f'''<!doctype html>
@@ -435,7 +436,7 @@ def page(snapshot, stage_id=None):
   <title>{escape(title)} · Project Report</title>
   <link rel="stylesheet" href="{prefix}static/app.css">
 </head>
-<body data-root="{prefix}" data-stage="{escape(stage_id or '')}">
+<body data-root="{prefix}" data-stage="{escape(stage_id or '')}" data-live="{str(live).lower()}" data-workspace="{str(workspace).lower()}">
   <div id="app"></div>
   <script id="report-snapshot" type="application/json">{payload}</script>
   <script src="{prefix}static/app.js" defer></script>
@@ -497,23 +498,101 @@ def demo(root):
 
 
 class ReportHandler(SimpleHTTPRequestHandler):
-    def __init__(self, *args, store, **kwargs):
-        self.store = store
+    def __init__(self, *args, workspace, stores, **kwargs):
+        self.workspace = workspace
+        self.stores = stores
         super().__init__(*args, **kwargs)
 
-    def do_GET(self):
+    def send_head(self):
         url = urlsplit(self.path)
-        if url.path == "/api/report":
-            stage_id = parse_qs(url.query).get("stage", [None])[0]
-            content = json.dumps(collect(Path(self.directory), stage_id, store=self.store), ensure_ascii=False).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(content)))
+        query = parse_qs(url.query)
+        path = url.path
+        if path.startswith(("/workspace", "/api/workspace", "/reports/")):
+            host = self.headers.get("Host", "").split(":", 1)[0].lower()
+            if host not in ("localhost", "127.0.0.1"):
+                return self.send_error(403)
+        if path in ("/workspace", "/workspace/", "/workspace/index.html", "/api/workspace"):
+            catalog = self.workspace.scan(force=query.get("refresh") == ["1"])
+            snapshot = {"project": {"title": "工作区"}, "stages": [], "workspace": catalog["view"],
+                        "scan_seconds": self.workspace.scan_seconds}
+            if path == "/api/workspace":
+                return self.send_json(snapshot)
+            return self.send_content(page(snapshot, prefix="/workspace/", workspace=True), "text/html")
+        if path.startswith("/workspace/static/") and Path(path).name in ("app.js", "app.css"):
+            return self.send_file(ASSETS / Path(path).name)
+        if path == "/api/workspace/session":
+            thread = query.get("id", [""])[0]
+            session = self.workspace.scan()["sessions"].get(thread)
+            return self.send_json(session) if session else self.send_error(404)
+        if path.startswith("/reports/"):
+            key, _, relative = path[len("/reports/"):].partition("/")
+            source = self.workspace.scan()["reports"].get(unquote(key))
+            return self.send_report(source, unquote(relative), query) if source else self.send_error(404)
+
+        root = Path(self.directory)
+        ready = (root / "data/project.json").is_file()
+        if path == "/api/report" and ready:
+            return self.send_json(self.collect_report(root, query.get("stage", [None])[0]))
+        if path in ("/", "/index.html") and not ready:
+            self.send_response(302)
+            self.send_header("Location", "/workspace/")
+            self.send_header("Content-Length", "0")
             self.end_headers()
-            self.wfile.write(content)
-        else:
-            super().do_GET()
+            return None
+        return super().send_head()
+
+    def collect_report(self, root, stage_id):
+        store = self.stores.setdefault(root, ReportStore(root))
+        return collect(root, stage_id, store=store)
+
+    def send_report(self, source, relative, query):
+        path = (source.path / (relative or "index.html")).resolve()
+        if source.path not in path.parents:
+            return self.send_error(404)
+        if relative == "api/report" and source.live:
+            return self.send_json(self.collect_report(source.path, query.get("stage", [None])[0]))
+        if relative in ("static/app.js", "static/app.css"):
+            return self.send_file(ASSETS / Path(relative).name)
+
+        stage_id = None
+        parts = relative.split("/")
+        if len(parts) == 3 and parts[0] == "stages" and parts[2] == "index.html":
+            stage_id = parts[1]
+        if stage_id or relative in ("", "index.html"):
+            if source.live:
+                snapshot = self.collect_report(source.path, stage_id)
+                if stage_id and not any(stage["id"] == stage_id for stage in snapshot["stages"]):
+                    return self.send_error(404)
+            else:
+                from workspace import read_snapshot
+
+                snapshot = read_snapshot(path) if path.is_file() else None
+                if not snapshot:
+                    return self.send_error(404)
+            return self.send_content(page(snapshot, stage_id, prefix=source.url, live=source.live), "text/html")
+        return self.send_file(path)
+
+    def send_file(self, path):
+        if not path.is_file():
+            return self.send_error(404)
+        stream = path.open("rb")
+        self.send_response(200)
+        self.send_header("Content-Type", self.guess_type(str(path)))
+        self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+        self.end_headers()
+        return stream
+
+    def send_json(self, data):
+        return self.send_content(json.dumps(data, ensure_ascii=False), "application/json")
+
+    def send_content(self, text, content_type):
+        content = text.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(content)))
+        self.end_headers()
+        return BytesIO(content)
 
 
 def main():
@@ -524,6 +603,7 @@ def main():
         command.add_argument("--project", type=Path, default=Path.cwd())
         if action == "serve":
             command.add_argument("--port", type=int, default=8765)
+            command.add_argument("--scan-root", type=Path, action="append", default=[], help="工作区扫描目录，可重复指定")
         if action in ("new", "run"):
             command.add_argument("--spec", type=Path, required=True)
         if action in ("start", "annotate", "conclude"):
@@ -558,10 +638,14 @@ def main():
     elif args.action == "conclude":
         conclude(root, args.stage, args.summary, args.runs)
     else:
-        build(root)
-        handler = partial(ReportHandler, directory=str(root), store=ReportStore(root))
+        from workspace import Workspace
+
+        if (root / "data/project.json").is_file():
+            build(root)
+        handler = partial(ReportHandler, directory=str(root), workspace=Workspace(project, args.scan_root), stores={})
         with ThreadingHTTPServer(("127.0.0.1", args.port), handler) as server:
             print(f"Project Report → http://127.0.0.1:{server.server_address[1]}", flush=True)
+            print(f"工作区 → http://127.0.0.1:{server.server_address[1]}/workspace/", flush=True)
             server.serve_forever()
 
 

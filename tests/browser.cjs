@@ -11,7 +11,23 @@ const script=path.join(repository,'skills/report/scripts/report.py');
 const project=fs.mkdtempSync(path.join(os.tmpdir(),'report-browser-'));
 function py(code,...args){return execFileSync(python,['-B','-c',`import sys;sys.path.insert(0,sys.argv[1]);${code}`,path.dirname(script),...args],{encoding:'utf8'});}
 py(`from pathlib import Path; import report; p=Path(sys.argv[2]); report.init_project(p); report.demo(p/'report'); s=p/'report/data/stages/01-temporal.json'; d=report.read_json(s);d['media']=[{'type':'video','path':'assets/clip.webm','caption':'播放连续性验证'}];report.write_json(s,d);report.conclude(p/'report','01-temporal',d['summary'],['exp-001','exp-002'])`,project);
-const server=spawn(python,['-u','-B',script,'serve','--project',project,'--port','0'],{stdio:['ignore','pipe','pipe']});
+const levels=['项目集','研究','实验','2026','六月','结果 #一'];
+const nested=path.join(fs.realpathSync(project),...levels);
+const archived=path.join(nested,'历史','快照');
+fs.mkdirSync(archived,{recursive:true});
+fs.copyFileSync(path.join(project,'report/index.html'),path.join(archived,'index.html'));
+fs.cpSync(path.join(project,'report/stages'),path.join(archived,'stages'),{recursive:true});
+py(`from pathlib import Path; import report; p=Path(sys.argv[2]); report.init_project(p); report.demo(p/'report'); m=p/'report/data/project.json'; d=report.read_json(m); d['title']='跨项目报告'; report.write_json(m,d)`,nested);
+const codex=path.join(project,'.codex');
+const rollout=path.join(codex,'sessions','thread.jsonl');
+fs.mkdirSync(path.dirname(rollout),{recursive:true});
+const record=(type,payload)=>JSON.stringify({timestamp:new Date().toISOString(),type,payload})+'\n';
+fs.writeFileSync(rollout,record('session_meta',{id:'thread',cwd:nested})
+  +record('event_msg',{type:'task_started',turn_id:'first'})
+  +record('event_msg',{type:'user_message',message:'第一项会话任务'})
+  +record('event_msg',{type:'task_complete',turn_id:'first'}));
+const server=spawn(python,['-u','-B',script,'serve','--project',project,'--scan-root',project,'--port','0'],
+  {env:{...process.env,CODEX_HOME:codex},stdio:['ignore','pipe','pipe']});
 const errors=[];
 async function main(){
  let browser;
@@ -75,8 +91,41 @@ async function main(){
   await page.goto('file://'+path.join(project,'report/stages/01-temporal/index.html'));
   await page.getByText('离线快照',{exact:true}).waitFor();
   assert.equal(await page.locator('tr[data-row-run]').count(),4);
+
+  await page.goto(url);
+  await page.getByRole('link',{name:'工作区',exact:true}).click();
+  let folder=fs.realpathSync(project);
+  for(const level of levels){
+    folder=path.join(folder,level);
+    await page.locator(`details[data-folder=${JSON.stringify(folder)}] > summary`).click();
+  }
+  const thread=page.locator('details[data-session="thread"]');
+  await thread.locator('summary').click();
+  await thread.getByText('第一项会话任务',{exact:true}).waitFor();
+  fs.appendFileSync(rollout,record('event_msg',{type:'task_started',turn_id:'next'})
+    +record('event_msg',{type:'user_message',message:'自动收集的新任务'}));
+  await thread.getByText('自动收集的新任务',{exact:true}).waitFor({timeout:22000});
+  assert.equal(await page.locator('details[data-folder][open]').count(),levels.length+1);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+
+  const secondary=page.getByRole('link',{name:'跨项目报告',exact:false});
+  const liveURL=await secondary.getAttribute('href');
+  for(const level of ['历史','快照']) {
+    folder=path.join(folder,level);
+    await page.locator(`details[data-folder=${JSON.stringify(folder)}] > summary`).click();
+  }
+  const archiveURL=await page.locator('.workspace-report').filter({hasText:'历史快照'}).getAttribute('href');
+  await secondary.click();
+  await page.getByRole('link',{name:'打开实验表'}).click();
+  assert.ok(page.url().includes(liveURL+'stages/01-temporal/index.html'));
+  await page.locator('tr[data-row-run="exp-003"]').waitFor();
+
+  await page.goto(new URL(archiveURL,url).href);
+  await page.getByRole('link',{name:'打开实验表'}).click();
+  await page.getByText('离线快照',{exact:true}).waitFor();
+  assert.equal(await page.locator('tr[data-row-run]').count(),4);
   assert.deepEqual(errors,[]);
-  console.log('Browser regressions passed: final evaluation, config diff, evidence links, stale conclusions, scoped refresh, stable video/selection/scroll, mobile and offline.');
+  console.log('Browser regressions passed: report interactions, nested workspace, automatic session refresh, cross-project browsing and offline history.');
  } finally {if(browser)await browser.close();server.kill('SIGTERM');await new Promise(resolve=>server.once('exit',resolve));fs.rmSync(project,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

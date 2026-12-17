@@ -1,6 +1,6 @@
 # Project Report
 
-一个手动启用的 Codex skill，将实验进度、结果、设置和实现整理成可浏览的本地报告。
+一个本地报告工作区和手动启用的 Codex skill，将实验进度、结果、设置和实现整理成可浏览的报告。
 
 **一个总览首页 → 每个阶段一个页面 → 阶段内一张持续更新的实验表。**
 
@@ -10,6 +10,7 @@
 
 ## 能做什么
 
+- 在可逐层展开的工作区目录树中浏览项目、报告与 Codex 会话任务。
 - 总览当前阶段、正在运行的实验与最近更新时间。
 - 一次运行对应一行，统一入口自动分配运行 ID、保存配置和关键代码；复跑保留独立记录。
 - 启动器记录进程、日志和退出结果，监测中断时标记为“待确认”。
@@ -60,6 +61,20 @@ python3 skills/report/scripts/report.py build --project .
 
 生成的 `report/index.html` 可直接打开，整个 `report/` 文件夹可一起移动。
 
+## 浏览所有项目与会话
+
+在实时报告的侧栏选择 **工作区**，或直接打开 [http://127.0.0.1:8765/workspace/](http://127.0.0.1:8765/workspace/)。`serve` 也可以从尚未初始化报告的目录启动，此时首页直接进入工作区。
+
+- 工作区按实际目录组织内容，文件夹可逐层展开。扫描会识别 Git 仓库、常见项目清单、Codex 登记的工作目录和 Project Report。已有报告和保存的离线快照都可打开。
+- 展开会话即可查看本机记录的用户请求、处理状态和 Codex 目标。工作区读取 `CODEX_HOME`，缺省为 `~/.codex`，支持活跃和归档的会话日志、桌面端本地历史和 CLI 输入历史。
+- 页面打开期间每 15 秒检查变化。点击刷新图标可立即重新扫描。会话内容由本机服务按需读取，离线构建继续保存项目实验报告。
+
+默认递归扫描用户主目录、当前项目与 Codex 登记的项目目录，跳过常见依赖、编辑器缓存和 macOS 用户 `Library`。可重复传入 `--scan-root` 指定磁盘扫描范围。当前报告和会话关联的报告仍可从已知路径发现。
+
+```sh
+python3 skills/report/scripts/report.py serve --scan-root ~/Code --scan-root ~/Documents
+```
+
 ## 接入真实实验
 
 在启用 `/report` 的会话中说明本轮实验，Codex 会根据实际设置准备一份实验描述，并调用统一入口：
@@ -107,9 +122,9 @@ python3 -B -m unittest discover -s tests -v
 node tests/test_ui.cjs
 ```
 
-回归用例覆盖进程退出与取消、监测中断、并发登记、追加采样、最终评估、启动快照、结论依据与阶段隔离。Python 报告脚本使用标准库，前端回归使用 Node.js 内置模块。
+回归用例覆盖进程退出与取消、监测中断、并发登记、追加采样、最终评估、启动快照、结论依据、阶段隔离、历史报告发现与 Codex 会话合并。Python 报告脚本使用标准库，前端回归使用 Node.js 内置模块。
 
-安装 Playwright 与 Chrome 后，可执行 `node tests/browser.cjs`，验证实时刷新期间的视频播放、文字选择、滚动位置，以及配置对照、证据定位、移动布局和离线浏览。
+安装 Playwright 与 Chrome 后，可执行 `node tests/browser.cjs`，验证实时刷新期间的视频播放、文字选择、滚动位置，以及配置对照、证据定位、移动布局、深层目录、会话收集和跨项目报告浏览。
 
 ## 仓库内容
 
@@ -118,6 +133,7 @@ skills/report/
   SKILL.md                    # Codex 工作流程
   agents/openai.yaml          # 手动启用配置
   scripts/report.py           # 登记、采集、进程监测、生成与本地服务
+  scripts/workspace.py        # 项目与报告扫描、Codex 本地会话读取
   assets/                     # 页面样式、交互、原则和示例数据
   references/recording.md      # 数据结构与实验接入说明
 examples/tiny-regression/      # 可复现的实际训练与评估

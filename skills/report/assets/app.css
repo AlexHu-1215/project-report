@@ -10,3 +10,58 @@
 .badge.unknown{background:#fff4df;color:#91651b}.badge.cancelled{background:#f1f3f6;color:#6f7a8a}.sample-age,.metric-step{display:block;margin-top:6px;font-size:11px;line-height:1.5;color:#788595}.status-detail{display:block;font-size:11px;line-height:1.6;color:#94651d;margin-top:6px;overflow-wrap:anywhere}.lifecycle-detail{font-size:12px;color:#708374;margin:0 0 14px;overflow-wrap:anywhere}.running-list{display:grid;gap:12px}.filters{flex-wrap:wrap}
 
 .review-needed{display:inline-block;border-radius:4px;background:#fff3d6;color:#89641d;border:1px solid #eddfbb;padding:3px 8px;font-size:12px;margin:8px 0}.evidence-links{display:flex;gap:7px;align-items:center;font-size:12px;margin-top:10px;color:#7b8d81;flex-wrap:wrap}.evidence-links button{font:12px var(--mono);border:1px solid #dae6dd;background:#f1f7f3;border-radius:4px;padding:2px 7px;color:#367453}.evaluation-state{display:block;color:#7c8998;font-size:11px;margin-top:5px}.config-diff-preview{margin-top:7px;color:#7c8795}.config-diff-preview small{display:block;font-size:11px;line-height:1.7;overflow-wrap:anywhere}.config-diff-preview code{font-size:10px;color:#56816b}.config-diff{margin-bottom:18px}.config-diff table{min-width:0;table-layout:auto;margin-top:10px;background:#f4f8f5;border:1px solid #dfe9e2}.config-diff th,.config-diff td{width:auto!important;font-size:12px;padding:8px 12px!important;overflow-wrap:anywhere}.config-diff th{background:#edf4ef}.planned-settings{margin:12px 0;color:#819388;font-size:12px}.planned-settings summary{cursor:pointer;padding:6px 0}.attention{background:#fffbef;border:1px solid #e9dfc7;border-radius:8px;padding:16px 22px;margin-bottom:22px}.attention h2{font-size:14px;color:#8a6b32;margin-bottom:8px}.attention a{display:flex;align-items:center;gap:7px;font-size:12px;color:#9a7a45;padding:5px 0}.current-content>.review-needed{display:block;width:fit-content;margin:-10px 0 16px}
+.workspace-tree {
+  padding: 10px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+}
+.workspace-unassigned { margin-top: 24px; }
+.workspace-folder > summary, .workspace-session > summary, .workspace-report {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  list-style: none;
+}
+.workspace-folder > summary::-webkit-details-marker, .workspace-session > summary::-webkit-details-marker { display: none; }
+.workspace-folder > summary::before, .workspace-session > summary::before {
+  content: '';
+  flex: 0 0 5px;
+  height: 5px;
+  border: solid #687987;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.workspace-folder[open] > summary::before, .workspace-session[open] > summary::before { transform: rotate(45deg); }
+.workspace-folder > summary:hover, .workspace-session > summary:hover, .workspace-report:hover { background: var(--bg); }
+.workspace-folder > summary > span, .workspace-session > summary > span, .workspace-report > span {
+  min-width: 5ch;
+  overflow-wrap: anywhere;
+}
+.workspace-folder > summary { font-weight: 550; }
+.workspace-folder > summary > small, .workspace-session > summary > small, .workspace-report > small {
+  color: #647184;
+  font-weight: 400;
+  flex-shrink: 0;
+}
+.workspace-report { padding-left: 23px; color: var(--green); }
+.workspace-report > svg:last-child { margin-left: auto; }
+.folder-content, .workspace-tasks {
+  border-left: 1px solid var(--line);
+  margin: 0 0 4px 10px;
+  padding-left: clamp(6px, 1vw, 13px);
+}
+.workspace-tasks { list-style: none; }
+.workspace-task { padding: 9px 8px 12px; }
+.workspace-task + .workspace-task { border-top: 1px solid var(--line); }
+.task-meta { display: flex; flex-wrap: wrap; gap: 3px 10px; color: #647184; font-size: 12px; }
+.task-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
+.workspace-task-hint { color: #647184; padding: 4px 8px 8px 24px; }
+@media (max-width: 600px) {
+  .workspace-tree { padding-inline: 6px; }
+  .workspace-session > summary, .workspace-report { flex-wrap: wrap; }
+}

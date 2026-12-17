@@ -1,7 +1,12 @@
 const root = document.body.dataset.root;
 const pageId = document.body.dataset.stage;
+const isWorkspace = document.body.dataset.workspace === 'true';
+const served = location.protocol !== 'file:';
+const live = served && document.body.dataset.live !== 'false';
 let data = JSON.parse(document.querySelector('#report-snapshot').textContent);
 const state = {filter: 'all', query: '', expanded: new Set(), sharedOpen: false};
+const loadedFolders = new Set();
+const sessionDetails = new Map(), pendingSessions = new Set();
 const labels = {running: '运行中', completed: '已完成', planned: '待运行', failed: '失败', cancelled: '已取消', unknown: '待确认'};
 const colors = ['#7c8a9c', '#1a8068', '#6b74cc', '#c38d39'];
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16,6 +21,8 @@ const icon = (name, size=18) => `<svg width="${size}" height="${size}" viewBox="
   check: '<path d="m5 12 4 4L19 6"/>',
   layers: '<path d="m12 3 10 6-10 6L2 9l10-6Zm-9 11 9 5 9-5M3 18l9 5 9-5"/>',
   code: '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+  message: '<path d="M21 11.5a7.5 7.5 0 0 1-7.5 7.5H4l1.5-3.5A7.5 7.5 0 0 1 12 4h1.5a7.5 7.5 0 0 1 7.5 7.5Z"/>',
   file: '<path d="M14 2H5v20h14V7l-5-5Zm0 0v6h5M8 13h8M8 17h6"/>',
   copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>'
 }[name]}</svg>`;
@@ -110,16 +117,81 @@ function demoNotice(home=false) {
 }
 function sidebar() {
   return `<aside class="sidebar">
-    <a href="${root}index.html" class="brand"><span class="brand-mark">${icon('book',24)}</span><span>Project Report<small>实验记录工作台</small></span></a>
-    <div class="project-label">当前项目</div><div class="project-name"><span class="project-dot"></span>${esc(data.project.title)}</div>
-    <nav aria-label="报告导航"><a class="nav-item ${!pageId ? 'active' : ''}" href="${root}index.html">${icon('grid')}<span>实验总览</span></a>
+    <a href="${isWorkspace ? '/workspace/' : `${root}index.html`}" class="brand"><span class="brand-mark">${icon('book',24)}</span><span>Project Report<small>实验记录工作台</small></span></a>
+    ${isWorkspace ? '<div class="project-label">本地目录</div>' : `<div class="project-label">当前项目</div><div class="project-name"><span class="project-dot"></span>${esc(data.project.title)}</div>`}
+    <nav aria-label="报告导航">
+    ${served ? `<a class="nav-item ${isWorkspace ? 'active' : ''}" href="/workspace/">${icon('folder')}<span>工作区</span></a>` : ''}
+    ${isWorkspace ? (data.workspace.current_report ? `<a class="nav-item" href="${esc(data.workspace.current_report)}">${icon('grid')}<span>当前项目报告</span></a>` : '') : `<a class="nav-item ${!pageId ? 'active' : ''}" href="${root}index.html">${icon('grid')}<span>实验总览</span></a>
     <div class="nav-label">研究阶段 <span>${data.stages.length.toString().padStart(2,'0')}</span></div>
-    ${data.stages.map((s,i) => `<a class="nav-item stage-nav ${s.id === pageId ? 'active' : ''}" href="${stageHref(s)}"><span class="stage-index">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}${s.demo ? '<small>示例阶段</small>' : ''}</span></a>`).join('')}</nav>
+    ${data.stages.map((s,i) => `<a class="nav-item stage-nav ${s.id === pageId ? 'active' : ''}" href="${stageHref(s)}"><span class="stage-index">${String(i+1).padStart(2,'0')}</span><span>${esc(s.title)}${s.demo ? '<small>示例阶段</small>' : ''}</span></a>`).join('')}`}</nav>
     <div class="sidebar-bottom"><span class="local-indicator"></span> 本地项目报告<small>手动启用 <code>/report</code></small></div>
   </aside>`;
 }
+function syncLabel() {
+  if (isWorkspace) return `每 ${data.scan_seconds} 秒扫描`;
+  return live ? '每 5 秒更新' : '离线快照';
+}
 function frame(content, stage) {
-  return `${sidebar()}<div class="workspace"><header class="topbar"><div class="breadcrumbs"><a href="${root}index.html">工作区</a><span>/</span>${esc(stage ? stage.title : '实验总览')}</div><div class="sync"><span class="sync-dot"></span><span id="sync-text">${location.protocol === 'file:' ? '离线快照' : '每 5 秒更新'}</span><button class="icon-button" data-action="refresh" aria-label="刷新报告">${icon('refresh',16)}</button></div></header><main>${content}</main><footer>Project Report <span>·</span> 让每一轮探索都有迹可循</footer></div>`;
+  const breadcrumbs = isWorkspace ? '工作区' : stage
+    ? `<a href="${root}index.html">实验总览</a><span>/</span>${esc(stage.title)}` : '实验总览';
+  return `${sidebar()}<div class="workspace"><header class="topbar"><div class="breadcrumbs">${breadcrumbs}</div><div class="sync"><span class="sync-dot"></span><span id="sync-text">${syncLabel()}</span><button class="icon-button" data-action="refresh" aria-label="${isWorkspace ? '重新扫描工作区' : '刷新报告'}">${icon('refresh',16)}</button></div></header><main>${content}</main><footer>Project Report <span>·</span> 让每一轮探索都有迹可循</footer></div>`;
+}
+
+function sessionList(sessions) {
+  const statuses = {inProgress: '进行中', active: '进行中', completed: '已完成', failed: '失败',
+    interrupted: '已中断', paused: '已暂停', cancelled: '已取消', budgetLimited: '已达预算'};
+  return sessions.map(session => {
+    const id = esc(session.id), details = sessionDetails.get(session.id);
+    const tasks = details?.tasks?.map(task => `<li class="workspace-task">
+      <div class="task-meta"><strong>${task.kind === 'goal' ? 'Codex 目标' : '用户请求'}</strong>
+        ${task.created_at ? `<time>${time(task.created_at)}</time>` : ''}
+        ${task.status ? `<span>${esc(statuses[task.status] || task.status)}</span>` : ''}</div>
+      <div class="task-text">${esc(task.text)}</div></li>`).join('');
+    const hint = details?.error ? '会话读取失败，重新展开可重试。' : '正在读取任务…';
+    return `<details class="workspace-session" data-key="session:${id}" data-session="${id}" data-revision="${session.updated_at}:${session.task_count}">
+      <summary>${icon('message',16)}<span>${esc(session.title)}</span><small>${session.archived ? '已归档 · ' : ''}${session.task_count} 项任务</small></summary>
+      ${tasks ? `<ol class="workspace-tasks">${tasks}</ol>` : `<p class="workspace-task-hint">${hint}</p>`}</details>`;
+  }).join('');
+}
+
+function folderTree(byParent, parent = null) {
+  return (byParent.get(parent) || []).map(folder => {
+    const key = esc(folder.path), top = parent === null;
+    const loaded = top || loadedFolders.has(folder.path);
+    return `<details class="workspace-folder" data-key="folder:${key}" data-folder="${key}" ${top ? 'open' : ''}>
+      <summary title="${key}">${icon('folder',17)}<span>${esc(folder.name)}</span>${folder.project ? '<small>项目</small>' : ''}</summary>
+      ${loaded ? `<div class="folder-content">${folder.reports.map(report => `<a class="workspace-report" data-key="${esc(report.url)}" href="${esc(report.url)}">${icon('book',16)}<span>${esc(report.title)}</span><small>${report.live ? '报告' : '历史快照'}</small>${icon('arrow',16)}</a>`).join('')}
+        ${sessionList(folder.sessions)}${folderTree(byParent,folder.path)}</div>` : ''}</details>`;
+  }).join('');
+}
+
+function workspacePage() {
+  const catalog = data.workspace, byParent = new Map();
+  for (const folder of catalog.folders) {
+    if (!byParent.has(folder.parent)) byParent.set(folder.parent, []);
+    byParent.get(folder.parent).push(folder);
+  }
+  return `<div class="page-heading"><div><h1>工作区</h1><p class="subtitle">${catalog.project_count} 个项目 · ${catalog.report_count} 份报告 · ${catalog.session_count} 个 Codex 会话 · ${catalog.task_count} 项任务</p></div></div>
+    ${catalog.folders.length ? `<section class="workspace-tree" data-key="workspace-tree" aria-label="项目目录">${folderTree(byParent)}</section>` : ''}
+    ${catalog.unassigned.length ? `<section class="workspace-unassigned" data-key="workspace-unassigned"><div class="section-heading"><h2>未关联目录的会话</h2></div><div class="workspace-tree">${sessionList(catalog.unassigned)}</div></section>` : ''}
+    ${!catalog.folders.length && !catalog.unassigned.length ? '<p class="empty">暂无项目、报告或 Codex 会话任务。</p>' : ''}`;
+}
+
+async function loadSession(details) {
+  const {session: id, revision} = details.dataset;
+  if (pendingSessions.has(id) || sessionDetails.get(id)?.revision === revision) return;
+  pendingSessions.add(id);
+  try {
+    const response = await fetch(`/api/workspace/session?id=${encodeURIComponent(id)}`, {cache: 'no-store'});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const session = await response.json();
+    sessionDetails.set(id, {tasks: session.tasks, revision: `${session.updated_at}:${session.task_count}`});
+  } catch {
+    if (!sessionDetails.get(id)?.tasks) sessionDetails.set(id, {error: true});
+  } finally {
+    pendingSessions.delete(id);
+    render();
+  }
 }
 function home() {
   const runs = stageRuns(), running = runs.filter(r=>r.status==='running');
@@ -235,21 +307,25 @@ function render() {
   const searchFocused=document.activeElement?.id==='run-search';
   const selection=searchFocused ? [document.activeElement.selectionStart,document.activeElement.selectionEnd] : null;
   const stage=data.stages.find(s=>s.id===pageId);
-  document.title=`${stage?stage.title:'实验总览'} · Project Report`;
-  patchApp(frame(stage?stagePage(stage):home(),stage));
+  document.title=`${isWorkspace ? '工作区' : stage ? stage.title : '实验总览'} · Project Report`;
+  const content = isWorkspace ? workspacePage() : stage ? stagePage(stage) : home();
+  patchApp(frame(content, stage));
   if(searchFocused) {const input=document.querySelector('#run-search');input.focus({preventScroll:true});input.setSelectionRange(...selection);}
 }
-async function refresh() {
-  const response=await fetch(`${root}api/report${pageId?`?stage=${encodeURIComponent(pageId)}`:''}`,{cache:'no-store'});
+async function refresh(force = false) {
+  const url = isWorkspace ? `/api/workspace${force ? '?refresh=1' : ''}`
+    : `${root}api/report${pageId ? `?stage=${encodeURIComponent(pageId)}` : ''}`;
+  const response=await fetch(url,{cache:'no-store'});
   if(!response.ok) throw new Error(`HTTP ${response.status}`);
   const next=await response.json();
   if(JSON.stringify(next)!==JSON.stringify(data)) { data=next; render(); }
-  document.querySelector('#sync-text').textContent='每 5 秒更新';
+  if (isWorkspace) document.querySelectorAll('details[data-session][open]').forEach(loadSession);
+  document.querySelector('#sync-text').textContent=syncLabel();
   document.querySelector('.sync').classList.remove('error');
   updateAges();
 }
-function refreshView() {
-  refresh().catch(()=>{document.querySelector('#sync-text').textContent='连接已断开 · 点击重连';document.querySelector('.sync').classList.add('error');});
+function refreshView(force = false) {
+  refresh(force).catch(()=>{document.querySelector('#sync-text').textContent='连接已断开 · 点击重连';document.querySelector('.sync').classList.add('error');});
 }
 
 document.addEventListener('click',async event=>{
@@ -264,13 +340,25 @@ document.addEventListener('click',async event=>{
   if(filter) {state.filter=filter.dataset.filter;render();}
   const copy=event.target.closest('[data-copy]');
   if(copy) {const run=stageRuns().find(r=>r.id===copy.dataset.copy && r.stage.id===pageId);await navigator.clipboard.writeText(run.command);copy.textContent='已复制';}
-  if(event.target.closest('[data-action="refresh"]')) {if(location.protocol==='file:') location.reload(); else refreshView();}
+  if(event.target.closest('[data-action="refresh"]')) {if(!live) location.reload(); else refreshView(isWorkspace);}
 });
 document.addEventListener('input',event=>{
   if(event.target.id==='run-search') {state.query=event.target.value;render();}
 });
-document.addEventListener('toggle',event=>{if(event.target.classList.contains('shared-settings')) state.sharedOpen=event.target.open;},true);
+document.addEventListener('toggle', event => {
+  const details = event.target;
+  if (details.classList.contains('shared-settings')) state.sharedOpen = details.open;
+  if (!isWorkspace || !details.open) return;
+  if (details.dataset.folder && !loadedFolders.has(details.dataset.folder)) {
+    loadedFolders.add(details.dataset.folder);
+    render();
+  }
+  if (details.dataset.session) loadSession(details);
+}, true);
 const initialRun=new URLSearchParams(location.search).get('run');
 if(initialRun) state.expanded.add(initialRun);
 render();
-if(location.protocol!=='file:') {refreshView();setInterval(refreshView,5000);}
+if (live) {
+  refreshView();
+  setInterval(refreshView, isWorkspace ? data.scan_seconds * 1000 : 5000);
+}
